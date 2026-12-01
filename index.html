@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Clipboard</title>
+<style>
+/* Layout: one narrow column. PIN gate first, then composer on top and saved items below, newest first. */
+:root {
+  --bg: #f1f4f6;
+  --surface: #ffffff;
+  --ink: #15202b;
+  --muted: #5b6a79;
+  --line: #d3dbe2;
+  --accent: #0a6c6c;
+  --accent-ink: #ffffff;
+  --ok: #1a7f4b;
+  --warn: #9a5a00;
+  --danger: #b3261e;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f151b; --surface: #182129; --ink: #e5ecf2; --muted: #93a2b1; --line: #2b3743;
+    --accent: #43bdb4; --accent-ink: #05201e; --ok: #5fd08f; --warn: #e3a744; --danger: #ff8d83;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.45; }
+main { max-width: 760px; margin: 0 auto; padding: 20px 16px 96px; display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 13px; font-weight: 600; margin: 0; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+h3 { font-size: 17px; font-weight: 600; margin: 0; }
+.pill { font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.pill::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: 1px; }
+.pill.ok { color: var(--ok); }
+.pill.warn { color: var(--warn); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.gate { max-width: 420px; width: 100%; margin: 24px auto 0; padding: 18px; gap: 12px; }
+textarea, input[type="password"], input[type="text"] { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font-size: 16px; padding: 10px; }
+textarea { min-height: 150px; resize: vertical; font-family: var(--font-mono); line-height: 1.4; }
+input { font-family: var(--font-body); min-height: 44px; }
+#pin { font-size: 22px; letter-spacing: 0.2em; text-align: center; }
+#viewText { min-height: 260px; }
+textarea:focus-visible, input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.meta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 500; }
+label.check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+button { font: inherit; font-size: 14px; font-weight: 500; min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.danger { color: var(--danger); }
+a { color: var(--accent); }
+.err { color: var(--danger); font-size: 14px; margin: 0; min-height: 1.45em; }
+ol.steps { margin: 0; padding-left: 20px; font-size: 14px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+#held { border: 1px dashed var(--accent); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.snip { font-family: var(--font-mono); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 5.6em; overflow: hidden; margin: 0; }
+#list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+#list li .meta { flex-basis: 100%; }
+#list li { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.preview { all: unset; display: block; cursor: pointer; font-family: var(--font-mono); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; max-height: 4.2em; overflow: hidden; }
+.preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.note { font-size: 14px; color: var(--muted); margin: 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg); font-size: 14px; font-weight: 500; padding: 10px 16px; border-radius: 999px; max-width: calc(100% - 32px); opacity: 0; pointer-events: none; transition: opacity 0.15s; text-align: center; }
+#toast.show { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Clipboard</h1>
+    <div class="row">
+      <span id="status" class="pill" hidden>Connecting</span>
+      <button id="lockBtn" type="button" hidden>Lock</button>
+    </div>
+  </header>
+
+  <p id="boot" class="note">Loading…</p>
+
+  <!-- PIN gate -->
+  <form id="lock" class="card gate" hidden autocomplete="off">
+    <h3>Enter your PIN</h3>
+    <label for="pin" class="sr">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" enterkeyhint="go">
+    <label class="check"><input id="remember" type="checkbox"> Stay unlocked on this device</label>
+    <p id="lockErr" class="err" role="alert"></p>
+    <button id="unlock" type="submit" class="primary">Unlock</button>
+  </form>
+
+  <!-- One-time setup -->
+  <form id="setup" class="card gate" hidden autocomplete="off">
+    <h3>One-time setup</h3>
+    <ol class="steps">
+      <li>Open <a id="tokLink" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub's new token page</a>.</li>
+      <li>Repository access: Only select repositories, then pick <b>clip</b> and <b>clip-data</b>.</li>
+      <li>Permissions: Repositories, Contents, Read and write.</li>
+      <li>Generate the token, copy it, and paste it below.</li>
+    </ol>
+    <label class="field" for="tok">GitHub token
+      <input id="tok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </label>
+    <label class="field" for="pin1">Choose a PIN (6 or more digits is safer)
+      <input id="pin1" type="password" inputmode="numeric" autocomplete="new-password">
+    </label>
+    <label class="field" for="pin2">Repeat the PIN
+      <input id="pin2" type="password" inputmode="numeric" autocomplete="new-password">
+    </label>
+    <p id="setupErr" class="err" role="alert"></p>
+    <button id="setupGo" type="submit" class="primary">Finish setup</button>
+  </form>
+
+  <div id="app" hidden style="display:flex;flex-direction:column;gap:20px">
+    <section class="card" aria-label="New paste">
+      <label for="box" class="sr">New paste</label>
+      <textarea id="box" placeholder="Paste or type here" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <div id="held" hidden>
+        <strong>Large paste ready</strong>
+        <span id="heldMeta" class="meta"></span>
+        <p id="heldSnip" class="snip"></p>
+      </div>
+      <div class="row">
+        <span id="count" class="meta grow">0 characters</span>
+        <button id="clear" type="button">Clear</button>
+        <button id="save" type="button" class="primary" disabled>Save</button>
+      </div>
+    </section>
+
+    <section id="viewer" class="card" aria-label="Open item" hidden>
+      <div class="row">
+        <span id="viewMeta" class="meta grow"></span>
+        <button id="viewClose" type="button">Close</button>
+      </div>
+      <label for="viewText" class="sr">Item text</label>
+      <textarea id="viewText" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <p id="viewNote" class="note" hidden></p>
+      <div class="row">
+        <span class="grow"></span>
+        <button id="viewAll" type="button" hidden>Show all</button>
+        <button id="viewSave" type="button" disabled>Save changes</button>
+        <button id="viewCopy" type="button" class="primary">Copy all</button>
+      </div>
+    </section>
+
+    <section style="display:flex;flex-direction:column;gap:10px" aria-label="Saved items">
+      <div class="row"><h2 class="grow">Saved</h2><span id="total" class="meta"></span></div>
+      <p id="empty" class="note">Loading saved items…</p>
+      <ul id="list"></ul>
+    </section>
+
+    <form id="pinForm" class="card" hidden autocomplete="off">
+      <h3>Change PIN</h3>
+      <label class="field" for="np1">New PIN
+        <input id="np1" type="password" inputmode="numeric" autocomplete="new-password">
+      </label>
+      <label class="field" for="np2">Repeat the new PIN
+        <input id="np2" type="password" inputmode="numeric" autocomplete="new-password">
+      </label>
+      <p id="pinErr" class="err" role="alert"></p>
+      <div class="row"><span class="grow"></span><button id="pinCancel" type="button">Cancel</button><button type="submit" class="primary">Save new PIN</button></div>
+    </form>
+    <div class="row"><span class="grow"></span><button id="pinOpen" type="button">Change PIN</button></div>
+  </div>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const CFG = Object.assign({ owner: 'oc7900', site: 'clip', data: 'clip-data', api: 'https://api.github.com' }, window.CLIP_CFG || {});
+  const INLINE = 2000;       // at or below this, text lives in the index itself (instant copy)
+  const BIG_PASTE = 60000;   // pastes this big skip the text box so the page stays fast
+  const FULL_VIEW = 200000;  // above this, the viewer opens with a short excerpt
+  const EXCERPT = 20000;
+  const MAX_CLIPS = 300;
+  const ITER = 600000;
+  const A62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const REMEMBER_KEY = 'clip.session';
+
+  const $ = id => document.getElementById(id);
+  const box = $('box'), list = $('list');
+  let token = null, vault = null, clips = [], indexSha = null, indexEtag = null;
+  let loaded = false, saving = false, held = null, view = null, pollTimer = null;
+  const cache = new Map(), inflight = new Map();
+
+  const fmt = n => n.toLocaleString('en-US');
+  const chars = n => fmt(n) + (n === 1 ? ' character' : ' characters');
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  function ago(t) {
+    const s = Math.max(0, (Date.now() - t) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + ' min ago';
+    if (s < 86400) return Math.floor(s / 3600) + ' hr ago';
+    if (s < 604800) return Math.floor(s / 86400) + ' d ago';
+    return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+  let toastTimer;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+  function setStatus(text, kind) {
+    const el = $('status');
+    el.hidden = false;
+    el.textContent = text;
+    el.className = 'pill' + (kind ? ' ' + kind : '');
+  }
+  function show(screen) {
+    for (const id of ['boot', 'lock', 'setup', 'app']) $(id).hidden = id !== screen;
+    $('lockBtn').hidden = screen !== 'app';
+    if (screen !== 'app') $('status').hidden = true;
+  }
+  function cutAt(text, end) {
+    if (end < text.length) {
+      const c = text.charCodeAt(end - 1);
+      if (c >= 0xD800 && c <= 0xDBFF) end--;
+    }
+    return end;
+  }
+
+  /* ---------- base64 / crypto ---------- */
+  function bytesToB64(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function b64ToBytes(b64) {
+    const bin = atob(String(b64).replace(/\s/g, ''));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  const b64enc = str => bytesToB64(new TextEncoder().encode(str));
+  const b64dec = b64 => new TextDecoder().decode(b64ToBytes(b64));
+
+  // The stored token is scrambled character by character with a keystream derived from the PIN.
+  // Every PIN produces a well-formed-looking token, so a guess can only be checked against GitHub.
+  async function keystream(pin, salt, iter, count) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, 256);
+    const hk = await crypto.subtle.importKey('raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const out = [];
+    for (let block = 0; out.length < count; block++) {
+      const sig = new DataView(await crypto.subtle.sign('HMAC', hk, new Uint8Array([block >> 8, block & 255])));
+      for (let i = 0; i < 32 && out.length < count; i += 4) out.push(sig.getUint32(i));
+    }
+    return out;
+  }
+  async function scramble(text, pin, salt, iter, dir) {
+    const ks = await keystream(pin, salt, iter, text.length);
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+      const j = A62.indexOf(text[i]);
+      out += j < 0 ? text[i] : A62[(j + dir * (ks[i] % 62) + 62) % 62];
+    }
+    return out;
+  }
+  async function makeVault(tok, pin) {
+    const m = tok.match(/^(github_pat_|gh[a-z]_)/);
+    const prefix = m ? m[0] : '';
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const enc = await scramble(tok.slice(prefix.length), pin, salt, ITER, 1);
+    return { v: 1, salt: bytesToB64(salt), iter: ITER, prefix, enc };
+  }
+  async function openVault(v, pin) {
+    return v.prefix + await scramble(v.enc, pin, b64ToBytes(v.salt), v.iter, -1);
+  }
+
+  /* ---------- GitHub storage ---------- */
+  function gh(path, opt) {
+    opt = opt || {};
+    const headers = Object.assign({
+      'Accept': opt.accept || 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    }, opt.headers || {});
+    const t = opt.token === undefined ? token : opt.token;
+    if (t) headers['Authorization'] = 'Bearer ' + t;
+    return fetch(CFG.api + path, {
+      method: opt.method || 'GET',
+      cache: 'no-store',
+      headers,
+      body: opt.body ? JSON.stringify(opt.body) : undefined
+    });
+  }
+  const repoPath = (repo, file) => '/repos/' + CFG.owner + '/' + repo + '/contents/' + file;
+  function httpError(res) { const e = new Error('HTTP ' + res.status); e.status = res.status; return e; }
+  function explain(e, doing) {
+    const s = e && e.status;
+    if (s === 401) return 'GitHub no longer accepts the saved token. Lock, then set the site up again.';
+    if (s === 403 || s === 429) return "GitHub refused the request (rate limit or missing permission). Wait a minute, then try again.";
+    if (s === 413 || s === 422) return "GitHub rejected this item. It may be too large.";
+    return "Couldn't " + doing + '. Check your connection and try again.';
+  }
+
+  // All writes go through one queue: GitHub rejects overlapping commits to one branch.
+  let chain = Promise.resolve();
+  function serial(fn) {
+    const p = chain.then(fn, fn);
+    chain = p.catch(() => {});
+    return p;
+  }
+
+  async function putFile(repo, file, text, sha, message) {
+    for (let attempt = 0; ; attempt++) {
+      const body = { message, content: b64enc(text) };
+      if (sha) body.sha = sha;
+      const res = await gh(repoPath(repo, file), { method: 'PUT', body });
+      if (res.ok) return (await res.json()).content.sha;
+      if ((res.status === 409 || res.status === 422) && attempt < 3) {
+        await sleep(400 * (attempt + 1));
+        const cur = await gh(repoPath(repo, file));
+        if (cur.ok) sha = (await cur.json()).sha;
+        else if (cur.status === 404) sha = null;
+        continue;
+      }
+      throw httpError(res);
+    }
+  }
+  async function deleteFile(repo, file, sha, message) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await gh(repoPath(repo, file), { method: 'DELETE', body: { message, sha } });
+      if (res.ok || res.status === 404) return;
+      if (res.status === 409 || res.status === 422) {
+        await sleep(400 * (attempt + 1));
+        const cur = await gh(repoPath(repo, file));
+        if (cur.status === 404) return;
+        if (cur.ok) sha = (await cur.json()).sha;
+        continue;
+      }
+      throw httpError(res);
+    }
+  }
+
+  // Returns null when the index has not changed since the last read (conditional request).
+  async function readIndex(conditional) {
+    const headers = conditional && indexEtag ? { 'If-None-Match': indexEtag } : {};
+    const res = await gh(repoPath(CFG.data, 'index.json'), { headers });
+    if (res.status === 304) return null;
+    if (res.status === 404) { indexSha = null; indexEtag = null; return { clips: [] }; }
+    if (!res.ok) throw httpError(res);
+    const etag = res.headers.get('ETag');
+    const j = await res.json();
+    let text;
+    if (j.content) text = b64dec(j.content);
+    else {
+      const b = await gh('/repos/' + CFG.owner + '/' + CFG.data + '/git/blobs/' + j.sha);
+      if (!b.ok) throw httpError(b);
+      text = b64dec((await b.json()).content);
+    }
+    const data = JSON.parse(text);
+    if (!data || !Array.isArray(data.clips)) throw new Error('bad index');
+    indexSha = j.sha;
+    indexEtag = etag;
+    return data;
+  }
+  function adopt(data) {
+    clips = data.clips.slice().sort((a, b) => (b.t || 0) - (a.t || 0));
+    loaded = true;
+    render();
+    refreshComposer();
+  }
+  async function mutateIndex(fn) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const data = await readIndex(false);
+      fn(data.clips);
+      const body = { message: 'update index', content: b64enc(JSON.stringify({ v: 1, clips: data.clips })) };
+      if (indexSha) body.sha = indexSha;
+      const res = await gh(repoPath(CFG.data, 'index.json'), { method: 'PUT', body });
+      if (res.ok) {
+        indexSha = (await res.json()).content.sha;
+        indexEtag = null;
+        adopt(data);
+        return;
+      }
+      if (res.status === 409 || res.status === 422) { await sleep(400 * (attempt + 1)); continue; }
+      throw httpError(res);
+    }
+    const e = new Error('conflict'); e.status = 409; throw e;
+  }
+
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const fileOf = id => 'clips/' + id + '.txt';
+  const keyOf = m => m.id + ':' + (m.sha || '');
+
+  function writeClip(text, old) {
+    return serial(async () => {
+      const id = old ? old.id : newId();
+      const entry = { id, t: Date.now(), n: text.length, pv: text.slice(0, cutAt(text, 240)) };
+      if (text.length <= INLINE) entry.x = text;
+      else {
+        entry.sha = await putFile(CFG.data, fileOf(id), text, old && old.sha, 'save ' + id);
+        cache.set(keyOf(entry), text);
+      }
+      await mutateIndex(arr => {
+        const i = arr.findIndex(c => c.id === id);
+        if (i >= 0) arr.splice(i, 1);
+        arr.unshift(entry);
+      });
+      if (old && old.sha && !entry.sha) deleteFile(CFG.data, fileOf(id), old.sha, 'remove ' + id).catch(() => {});
+      return entry;
+    });
+  }
+  function removeClip(m) {
+    return serial(async () => {
+      await mutateIndex(arr => {
+        const i = arr.findIndex(c => c.id === m.id);
+        if (i >= 0) arr.splice(i, 1);
+      });
+      if (m.sha) await deleteFile(CFG.data, fileOf(m.id), m.sha, 'remove ' + m.id).catch(() => {});
+      cache.delete(keyOf(m));
+    });
+  }
+  function textNow(m) {
+    if (typeof m.x === 'string') return m.x;
+    return cache.has(keyOf(m)) ? cache.get(keyOf(m)) : null;
+  }
+  function loadText(m) {
+    const now = textNow(m);
+    if (now !== null) return Promise.resolve(now);
+    const key = keyOf(m);
+    if (inflight.has(key)) return inflight.get(key);
+    const p = (async () => {
+      const res = await gh(repoPath(CFG.data, fileOf(m.id)), { accept: 'application/vnd.github.raw+json' });
+      if (!res.ok) throw httpError(res);
+      const text = await res.text();
+      cache.set(key, text);
+      return text;
+    })();
+    inflight.set(key, p);
+    p.then(() => inflight.delete(key), () => inflight.delete(key));
+    return p;
+  }
+
+  async function refresh() {
+    if (!token) return;
+    try {
+      const data = await serial(() => readIndex(true));
+      if (data) adopt(data);
+      else if (!loaded) adopt({ clips });
+      setStatus('Synced', 'ok');
+    } catch (e) {
+      if (e && e.status === 401) { lock("GitHub no longer accepts the saved token. Enter your PIN again."); return; }
+      setStatus('Offline', 'warn');
+      if (!loaded) $('empty').textContent = "Saved items can't be reached yet. Still trying.";
+    }
+  }
+
+  /* ---------- copying ---------- */
+  function legacyCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+  async function copyNow(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch (e) { return legacyCopy(text); }
+  }
+  function flash(btn, label, original) {
+    btn.textContent = label;
+    setTimeout(() => { btn.textContent = original; }, 1500);
+  }
+  async function copyClip(m, btn, label) {
+    const now = textNow(m);
+    if (now !== null) {
+      if (await copyNow(now)) { flash(btn, 'Copied', label); toast('Copied ' + chars(now.length)); }
+      else toast('Copy is blocked here. Open the item, select the text and copy it.');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Loading…';
+    const p = loadText(m);
+    let ok = false;
+    try {
+      if (navigator.clipboard && window.ClipboardItem) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': p.then(t => new Blob([t], { type: 'text/plain' }))
+        })]);
+        ok = true;
+      }
+    } catch (e) { /* fall through */ }
+    let text;
+    try { text = await p; }
+    catch (e) {
+      btn.disabled = false; btn.textContent = label;
+      toast(explain(e, 'load this item'));
+      return;
+    }
+    if (!ok) ok = await copyNow(text);
+    btn.disabled = false;
+    if (ok) { flash(btn, 'Copied', label); toast('Copied ' + chars(text.length)); }
+    else { btn.textContent = label; toast('Loaded. Tap Copy once more.'); }
+  }
+
+  /* ---------- composer ---------- */
+  function composerText() { return held !== null ? held : box.value; }
+  function refreshComposer() {
+    $('count').textContent = chars(composerText().length);
+    $('save').disabled = !loaded || saving || !composerText().trim();
+  }
+  function setHeld(text) {
+    held = text;
+    box.hidden = text !== null;
+    $('held').hidden = text === null;
+    if (text !== null) {
+      $('heldMeta').textContent = chars(text.length) + '. Press Save to keep it.';
+      $('heldSnip').textContent = text.slice(0, 400);
+    }
+    refreshComposer();
+  }
+  box.addEventListener('input', refreshComposer);
+  box.addEventListener('paste', e => {
+    const t = e.clipboardData && e.clipboardData.getData('text/plain');
+    if (t && t.length >= BIG_PASTE && !box.value) { e.preventDefault(); setHeld(t); }
+  });
+  box.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save(); }
+  });
+  $('clear').addEventListener('click', () => { box.value = ''; setHeld(null); box.focus(); });
+  $('save').addEventListener('click', save);
+
+  async function save() {
+    const text = composerText();
+    if (!loaded || saving || !text.trim()) return;
+    if (clips.length >= MAX_CLIPS) { toast('You have ' + MAX_CLIPS + ' saved items. Delete some, then save.'); return; }
+    saving = true;
+    $('save').textContent = 'Saving…';
+    refreshComposer();
+    try {
+      await writeClip(text, null);
+      box.value = '';
+      setHeld(null);
+      toast('Saved ' + chars(text.length));
+    } catch (e) { toast(explain(e, 'save')); }
+    saving = false;
+    $('save').textContent = 'Save';
+    refreshComposer();
+  }
+
+  /* ---------- viewer ---------- */
+  const viewText = $('viewText');
+  function viewDirty() { return !!view && view.full && viewText.value !== view.text; }
+  function refreshViewer() {
+    if (!view) return;
+    const n = view.full ? viewText.value.length : view.meta.n;
+    $('viewMeta').textContent = chars(n) + ' · saved ' + ago(view.meta.t);
+    $('viewSave').disabled = saving || !viewDirty();
+  }
+  function showText(text, full) {
+    view.text = text;
+    view.full = full;
+    viewText.readOnly = !full;
+    viewText.value = full ? text : text.slice(0, cutAt(text, EXCERPT));
+    $('viewAll').hidden = full;
+    $('viewNote').hidden = full;
+    if (!full) $('viewNote').textContent = 'Showing the first ' + fmt(EXCERPT) + ' of ' + chars(text.length) + '. Copy all takes the whole item.';
+    refreshViewer();
+  }
+  function closeViewer() { view = null; $('viewer').hidden = true; }
+  async function openClip(m) {
+    view = { meta: m, text: '', full: false };
+    $('viewer').hidden = false;
+    viewText.value = '';
+    viewText.readOnly = true;
+    viewText.placeholder = 'Loading…';
+    $('viewAll').hidden = true;
+    $('viewNote').hidden = true;
+    refreshViewer();
+    $('viewer').scrollIntoView({ block: 'start', behavior: 'auto' });
+    try {
+      const text = await loadText(m);
+      if (!view || view.meta !== m) return;
+      viewText.placeholder = '';
+      showText(text, text.length <= FULL_VIEW);
+    } catch (e) {
+      if (view && view.meta === m) viewText.placeholder = "Couldn't load this item. Close it and try again.";
+    }
+  }
+  viewText.addEventListener('input', refreshViewer);
+  $('viewAll').addEventListener('click', () => { if (view) showText(view.text, true); });
+  $('viewClose').addEventListener('click', closeViewer);
+  $('viewCopy').addEventListener('click', async () => {
+    if (!view) return;
+    const text = view.full ? viewText.value : view.text;
+    if (!text) return;
+    if (await copyNow(text)) { flash($('viewCopy'), 'Copied', 'Copy all'); toast('Copied ' + chars(text.length)); }
+    else { viewText.focus(); viewText.select(); toast('Copy is blocked here. The text is selected, so copy it from your keyboard or menu.'); }
+  });
+  $('viewSave').addEventListener('click', async () => {
+    if (!viewDirty() || saving) return;
+    const text = viewText.value;
+    if (!text.trim()) { toast('Nothing to save. Delete the item from the list instead.'); return; }
+    saving = true;
+    const btn = $('viewSave');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    try {
+      const m = await writeClip(text, view.meta);
+      if (view) { view.meta = m; view.text = text; }
+      toast('Changes saved');
+    } catch (e) { toast(explain(e, 'save')); }
+    saving = false;
+    btn.textContent = 'Save changes';
+    refreshViewer();
+    refreshComposer();
+  });
+
+  /* ---------- list ---------- */
+  function mk(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  function render() {
+    list.replaceChildren();
+    $('total').textContent = clips.length ? fmt(clips.length) + (clips.length === 1 ? ' item' : ' items') : '';
+    const empty = $('empty');
+    empty.hidden = clips.length > 0;
+    if (loaded && !clips.length) empty.textContent = 'Nothing saved yet. Paste something above and press Save.';
+    for (const m of clips) {
+      const li = mk('li');
+      const pv = mk('button', 'preview', String(m.pv || '').replace(/\s+/g, ' ').trim() || '(blank)');
+      pv.type = 'button';
+      pv.setAttribute('aria-label', 'Open item');
+      pv.addEventListener('click', () => openClip(m));
+      const row = mk('div', 'row');
+      const meta = mk('span', 'meta grow', chars(m.n || 0) + ' · ' + ago(m.t || 0));
+      meta.dataset.t = m.t || 0;
+      meta.dataset.n = m.n || 0;
+      const del = mk('button', 'danger', 'Delete');
+      del.type = 'button';
+      let armed = false, armTimer;
+      del.addEventListener('click', async () => {
+        if (!armed) {
+          armed = true;
+          del.textContent = 'Tap again to delete';
+          armTimer = setTimeout(() => { armed = false; del.textContent = 'Delete'; }, 3000);
+          return;
+        }
+        clearTimeout(armTimer);
+        del.disabled = true;
+        del.textContent = 'Deleting…';
+        try {
+          await removeClip(m);
+          if (view && view.meta.id === m.id) closeViewer();
+          toast('Deleted');
+        } catch (e) { del.disabled = false; del.textContent = 'Delete'; toast(explain(e, 'delete')); }
+      });
+      const open = mk('button', '', 'Open');
+      open.type = 'button';
+      open.addEventListener('click', () => openClip(m));
+      const copy = mk('button', 'primary', 'Copy');
+      copy.type = 'button';
+      copy.addEventListener('click', () => copyClip(m, copy, 'Copy'));
+      row.append(meta, del, open, copy);
+      li.append(pv, row);
+      list.append(li);
+    }
+  }
+  setInterval(() => {
+    for (const el of list.querySelectorAll('.meta[data-t]')) el.textContent = chars(+el.dataset.n) + ' · ' + ago(+el.dataset.t);
+    refreshViewer();
+  }, 60000);
+
+  /* ---------- lock, unlock, setup ---------- */
+  function forget() { try { localStorage.removeItem(REMEMBER_KEY); } catch (e) {} }
+  function enter() {
+    show('app');
+    setStatus('Connecting');
+    refresh();
+    clearInterval(pollTimer);
+    pollTimer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 20000);
+  }
+  function lock(message) {
+    token = null;
+    forget();
+    clearInterval(pollTimer);
+    clips = []; loaded = false; indexSha = null; indexEtag = null;
+    cache.clear();
+    box.value = ''; setHeld(null); closeViewer();
+    $('pinForm').hidden = true;
+    list.replaceChildren();
+    $('empty').hidden = false;
+    $('empty').textContent = 'Loading saved items…';
+    $('pin').value = '';
+    $('lockErr').textContent = message || '';
+    show(vault ? 'lock' : 'setup');
+    if (vault) $('pin').focus();
+  }
+  $('lockBtn').addEventListener('click', () => lock(''));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+
+  $('lock').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pin = $('pin').value;
+    const err = $('lockErr');
+    if (!pin) return;
+    const btn = $('unlock');
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    err.textContent = '';
+    try {
+      const tok = await openVault(vault, pin);
+      const res = await gh('/repos/' + CFG.owner + '/' + CFG.data, { token: tok });
+      if (res.ok) {
+        token = tok;
+        if ($('remember').checked) { try { localStorage.setItem(REMEMBER_KEY, tok); } catch (e2) {} }
+        $('pin').value = '';
+        enter();
+      } else if (res.status === 401) {
+        await sleep(1200);
+        err.textContent = 'Wrong PIN.';
+        $('pin').value = '';
+      } else if (res.status === 403 || res.status === 429) {
+        err.textContent = 'Too many attempts. Wait a few minutes, then try again.';
+      } else {
+        err.textContent = "The PIN worked, but the storage repository can't be reached (" + res.status + ').';
+      }
+    } catch (e3) {
+      err.textContent = "Couldn't reach GitHub. Check your connection and try again.";
+    }
+    btn.disabled = false;
+    btn.textContent = 'Unlock';
+  });
+
+  function checkPins(a, b) {
+    if (a.length < 4) return 'Use at least 4 characters for the PIN.';
+    if (a !== b) return "The two PINs don't match.";
+    return '';
+  }
+  async function writeVault(tok, pin) {
+    const v = await makeVault(tok, pin);
+    const prevToken = token;
+    token = tok;
+    try {
+      const cur = await gh(repoPath(CFG.site, 'vault.json'));
+      const sha = cur.ok ? (await cur.json()).sha : null;
+      await putFile(CFG.site, 'vault.json', JSON.stringify(v), sha, 'update vault');
+    } finally { token = prevToken; }
+    return v;
+  }
+  $('setup').addEventListener('submit', async e => {
+    e.preventDefault();
+    const tok = $('tok').value.trim();
+    const err = $('setupErr');
+    const bad = !tok ? 'Paste the GitHub token first.' : checkPins($('pin1').value, $('pin2').value);
+    if (bad) { err.textContent = bad; return; }
+    const btn = $('setupGo');
+    btn.disabled = true;
+    btn.textContent = 'Setting up…';
+    err.textContent = '';
+    try {
+      const res = await gh('/repos/' + CFG.owner + '/' + CFG.data, { token: tok });
+      if (res.status === 401) throw Object.assign(new Error(), { msg: "GitHub rejected that token. Copy it again and paste the whole thing." });
+      if (!res.ok) throw Object.assign(new Error(), { msg: "That token can't see the clip-data repository. Give it access to both clip and clip-data." });
+      token = tok;
+      try { await serial(() => mutateIndex(() => {})); }
+      catch (e2) { token = null; throw Object.assign(new Error(), { msg: "That token can't write to clip-data. Set Contents to Read and write." }); }
+      try { vault = await writeVault(tok, $('pin1').value); }
+      catch (e2) { token = null; throw Object.assign(new Error(), { msg: "That token can't write to the clip repository. Give it access to both repositories with Contents set to Read and write." }); }
+      $('tok').value = ''; $('pin1').value = ''; $('pin2').value = '';
+      enter();
+      toast('Setup finished. Other devices can unlock in about a minute.');
+    } catch (e4) {
+      err.textContent = e4.msg || "Couldn't reach GitHub. Check your connection and try again.";
+    }
+    btn.disabled = false;
+    btn.textContent = 'Finish setup';
+  });
+
+  $('pinOpen').addEventListener('click', () => { $('pinForm').hidden = false; $('pinErr').textContent = ''; $('np1').focus(); });
+  $('pinCancel').addEventListener('click', () => { $('pinForm').hidden = true; $('np1').value = ''; $('np2').value = ''; });
+  $('pinForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = $('pinErr');
+    const bad = checkPins($('np1').value, $('np2').value);
+    if (bad) { err.textContent = bad; return; }
+    err.textContent = 'Saving…';
+    try {
+      vault = await serial(() => writeVault(token, $('np1').value));
+      $('pinForm').hidden = true; $('np1').value = ''; $('np2').value = '';
+      err.textContent = '';
+      toast('PIN changed. Other devices pick it up in about a minute.');
+    } catch (e2) { err.textContent = explain(e2, 'change the PIN'); }
+  });
+
+  async function loadVault() {
+    try {
+      const r = await fetch('vault.json?ts=' + Date.now(), { cache: 'no-store' });
+      if (r.ok) return await r.json();
+    } catch (e) { /* try the API copy */ }
+    const r = await fetch(CFG.api + repoPath(CFG.site, 'vault.json'), { cache: 'no-store', headers: { 'Accept': 'application/vnd.github.raw+json' } });
+    if (r.status === 404) return null;
+    if (!r.ok) throw httpError(r);
+    return await r.json();
+  }
+  async function init() {
+    refreshComposer();
+    if (!(window.crypto && crypto.subtle)) { $('boot').textContent = 'This browser is too old for this page, or the page was not opened over https.'; return; }
+    try { vault = await loadVault(); }
+    catch (e) { $('boot').textContent = "Couldn't load the site settings. Check your connection, then reload the page."; return; }
+    if (!vault) { show('setup'); return; }
+    let remembered = null;
+    try { remembered = localStorage.getItem(REMEMBER_KEY); } catch (e) {}
+    if (remembered) { token = remembered; enter(); return; }
+    show('lock');
+    $('pin').focus();
+  }
+  init();
+})();
+</script>
+</body>
+</html>
